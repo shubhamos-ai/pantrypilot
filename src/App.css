@@ -1126,3 +1126,19 @@
   .impact-stats-row { grid-template-columns: 1fr 1fr; gap: 16px; }
   .drawer-footer .btn { width: 100%; justify-content: center; }
 }
+
+/* Micro animations */
+.meal-card { transition: background var(--transition), transform 0.18s ease, box-shadow 0.18s ease; }
+.meal-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(31,42,31,0.06); }
+.stat { transition: transform 0.2s ease; }
+.stat:hover { transform: translateY(-2px); }
+.card.impact-card, .card.grocery-card, .card.pantry-card, .card.stats-card, .card.tonight-card { transition: box-shadow 0.25s ease, transform 0.25s ease; }
+.card.impact-card:hover, .card.grocery-card:hover, .card.pantry-card:hover { box-shadow: var(--shadow-lg); }
+.hero-card { transition: transform 0.3s ease, box-shadow 0.3s ease; }
+.hero-card:hover { transform: translateY(-4px); }
+.pill { transition: all var(--transition), transform 0.15s ease; }
+.pill:hover { transform: translateY(-1px); }
+.btn-primary:hover { transform: translateY(-2px); }
+.brand-mark { transition: transform 0.2s ease; }
+.brand:hover .brand-mark { transform: rotate(-6deg) scale(1.04); }
+.impact-bar-fill { transform-origin: left center; }

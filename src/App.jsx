@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import './App.css';
+
+gsap.registerPlugin(ScrollTrigger);
 import { RECIPES, PANTRY_STAPLES } from './data/recipes.js';
 import { generatePlan, buildGroceryList, computeStats, getRecipeById, pickTonight } from './utils/planner.js';
 import { parsePantryText, getSuggestedSwaps, normalizeName } from './utils/pantry.js';
@@ -71,6 +75,7 @@ function calcStreak(history) {
 
 export default function App() {
   const saved = loadState();
+  const rootRef = useRef(null);
   const [pantryInput, setPantryInput] = useState('');
   const [magicText, setMagicText] = useState('');
   const [pantryItems, setPantryItems] = useState(saved?.pantryItems || DEFAULT_PANTRY);
@@ -90,12 +95,53 @@ export default function App() {
   }, [pantryItems, prefs, plan, checked, cooked, impactHistory]);
 
   useEffect(() => {
-    const els = document.querySelectorAll('.reveal');
-    const obs = new IntersectionObserver((entries) => {
-      entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('visible'); obs.unobserve(e.target); } });
-    }, { threshold: 0.12 });
-    els.forEach((el) => obs.observe(el));
-    return () => obs.disconnect();
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) {
+      document.querySelectorAll('.reveal').forEach(el => el.classList.add('visible'));
+      return;
+    }
+    const ctx = gsap.context(() => {
+      // hero entrance
+      gsap.from('.hero-copy > *', { y: 28, opacity: 0, duration: 0.8, stagger: 0.1, ease: 'power3.out', delay: 0.1 });
+      gsap.from('.hero-visual', { y: 36, opacity: 0, duration: 1, ease: 'power3.out', delay: 0.25 });
+      gsap.from('.floating-note-a', { x: 20, opacity: 0, duration: 0.8, ease: 'power3.out', delay: 0.8 });
+      gsap.from('.floating-note-b', { x: -20, opacity: 0, duration: 0.8, ease: 'power3.out', delay: 0.95 });
+
+      // scroll reveals
+      gsap.utils.toArray('.reveal').forEach((el) => {
+        gsap.to(el, {
+          opacity: 1, y: 0, duration: 0.8, ease: 'power3.out',
+          scrollTrigger: { trigger: el, start: 'top 85%', once: true }
+        });
+      });
+
+      // stagger meal cards
+      gsap.utils.toArray('.day-column').forEach((col) => {
+        gsap.from(col.querySelectorAll('.meal-card'), {
+          y: 16, opacity: 0, duration: 0.5, stagger: 0.06, ease: 'power2.out',
+          scrollTrigger: { trigger: col, start: 'top 85%', once: true }
+        });
+      });
+
+      // grocery groups
+      gsap.from('.grocery-group', {
+        y: 20, opacity: 0, duration: 0.6, stagger: 0.08, ease: 'power2.out',
+        scrollTrigger: { trigger: '.grocery-groups', start: 'top 85%', once: true }
+      });
+
+      // impact bars
+      gsap.from('.impact-bar-fill', {
+        scaleX: 0, transformOrigin: 'left center', duration: 0.9, stagger: 0.06, ease: 'power2.out',
+        scrollTrigger: { trigger: '.impact-bars', start: 'top 85%', once: true }
+      });
+
+      // stat numbers pop
+      gsap.from('.stat', {
+        y: 14, opacity: 0, duration: 0.5, stagger: 0.08, ease: 'power2.out',
+        scrollTrigger: { trigger: '.stats-grid', start: 'top 85%', once: true }
+      });
+    }, rootRef);
+    return () => ctx.revert();
   }, []);
 
   // close drawer on Escape
@@ -262,7 +308,7 @@ export default function App() {
   const moneySavedWeek = Math.max(0, estimatedFullPrice - weeklyBudget);
 
   return (
-    <div className="app">
+    <div className="app" ref={rootRef}>
       {/* Header */}
       <header className="site-header">
         <div className="container header-inner">
