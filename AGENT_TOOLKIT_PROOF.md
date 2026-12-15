@@ -33,5 +33,5 @@ frontend:
 - Deployed the GitHub-connected repo to AWS Amplify Hosting and verified the live URL.
 
 ## Repo / Live
-- Repo: https://github.com/shubhamos-ai/pantrypilot
+- Repo: https://github.com/shubhamos-ai/pantry-pilot
 - Live: https://pantrypilot.amplify.app
