@@ -937,6 +937,7 @@ export default function App() {
               <p className="footer-heading">Project</p>
               <span className="footer-link footer-link-static">Built for the "Amplify Your Ideas" hackathon</span>
               <span className="footer-link footer-link-static">Category: Daily Life Enhancement</span>
+              <span className="footer-link footer-link-static">Deployed on AWS Amplify</span>
               <a className="footer-link" href="https://github.com/shubhamos-ai/pantrypilot" target="_blank" rel="noreferrer">GitHub repo</a>
             </div>
           </div>
