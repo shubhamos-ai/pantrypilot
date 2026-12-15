@@ -123,12 +123,15 @@ export default function App() {
   function addPantryItem(raw) {
     const val = normalizeName(raw);
     if (!val) return;
-    if (pantryItems.includes(val)) {
+    if (pantryItems.some(p => normalizeName(p) === val)) {
       setPantryInput('');
       showNotice(`"${val}" is already in your pantry.`);
       return;
     }
-    setPantryItems((prev) => [...prev, val]);
+    setPantryItems((prev) => {
+      if (prev.some(p => normalizeName(p) === val)) return prev;
+      return [...prev, val];
+    });
     setPantryInput('');
   }
 
@@ -151,17 +154,18 @@ export default function App() {
       showNotice('Could not detect items. Try separating with commas or new lines.');
       return;
     }
-    let added = 0;
+    const names = Array.from(new Set(parsed.map(p => normalizeName(p.name)).filter(Boolean)));
+    let addedCount = 0;
     setPantryItems((prev) => {
       const next = [...prev];
-      for (const p of parsed) {
-        if (!next.includes(p.name)) { next.push(p.name); added++; }
+      const existing = new Set(prev.map(normalizeName));
+      for (const name of names) {
+        if (!existing.has(name)) { next.push(name); existing.add(name); addedCount++; }
       }
       return next;
     });
     setMagicText('');
-    // added count is computed in setPantryItems async; show generic message
-    showNotice(`Added ${parsed.length} item${parsed.length === 1 ? '' : 's'} from your list.`);
+    showNotice(`Detected ${names.length} item${names.length === 1 ? '' : 's'}. Added any new ones to your pantry.`);
   }
 
   function handleGenerate() {
