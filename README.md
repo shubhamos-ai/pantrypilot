@@ -63,6 +63,13 @@ npm run preview
 
 The production build is output to `dist/`.
 
+## Demo & links
+
+- **Live app:** https://pantrypilot.amplify.app
+- **GitHub:** https://github.com/shubhamos-ai/pantrypilot
+- **Demo video:** [`demo/demo-video.mp4`](demo/demo-video.mp4)
+- **Agent Toolkit / Amplify proof:** [`AGENT_TOOLKIT_PROOF.md`](AGENT_TOOLKIT_PROOF.md)
+
 ## Deploy on AWS Amplify
 
 This app is a static Vite/React build and deploys cleanly on the AWS Amplify free tier.
