@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import './App.css';
 import { RECIPES, PANTRY_STAPLES } from './data/recipes.js';
 import { generatePlan, buildGroceryList, computeStats, getRecipeById, pickTonight } from './utils/planner.js';
+import { parsePantryText, getSuggestedSwaps, normalizeName } from './utils/pantry.js';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MEAL_LABELS = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' };
@@ -34,26 +35,60 @@ function formatAmount(item) {
   return `${amt} ${item.unit}`;
 }
 
+function scaleAmount(amount, mult) {
+  const v = amount * mult;
+  if (Number.isInteger(v)) return v;
+  return Number(v.toFixed(2));
+}
+
 function capitalize(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function calcStreak(history) {
+  const days = new Set((history?.cookedDates || []).filter(Boolean));
+  if (days.size === 0) return 0;
+  // count consecutive days ending today or yesterday
+  let streak = 0;
+  let cursor = new Date();
+  // allow starting from yesterday if today not cooked yet
+  const t = todayKey();
+  if (!days.has(t)) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  for (let i = 0; i < 60; i++) {
+    const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+    if (days.has(key)) { streak++; cursor.setDate(cursor.getDate() - 1); }
+    else break;
+  }
+  return streak;
 }
 
 export default function App() {
   const saved = loadState();
   const [pantryInput, setPantryInput] = useState('');
+  const [magicText, setMagicText] = useState('');
   const [pantryItems, setPantryItems] = useState(saved?.pantryItems || DEFAULT_PANTRY);
   const [prefs, setPrefs] = useState(saved?.prefs || DEFAULT_PREFS);
   const [plan, setPlan] = useState(() => saved?.plan || generatePlan(DEFAULT_PANTRY, DEFAULT_PREFS));
   const [checked, setChecked] = useState(saved?.checked || {});
+  const [cooked, setCooked] = useState(saved?.cooked || {});
+  const [impactHistory, setImpactHistory] = useState(saved?.impactHistory || { cookedDates: [], plansGenerated: 0, moneySaved: 0 });
   const [activeDay, setActiveDay] = useState(0);
   const [notice, setNotice] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [selectedMeal, setSelectedMeal] = useState(null); // {dayIndex, mealKey}
+  const [servingsMult, setServingsMult] = useState(1);
 
   useEffect(() => {
-    saveState({ pantryItems, prefs, plan, checked });
-  }, [pantryItems, prefs, plan, checked]);
+    saveState({ pantryItems, prefs, plan, checked, cooked, impactHistory });
+  }, [pantryItems, prefs, plan, checked, cooked, impactHistory]);
 
-  // reveal on scroll
   useEffect(() => {
     const els = document.querySelectorAll('.reveal');
     const obs = new IntersectionObserver((entries) => {
@@ -63,20 +98,30 @@ export default function App() {
     return () => obs.disconnect();
   }, []);
 
+  // close drawer on Escape
+  useEffect(() => {
+    function onKey(e) { if (e.key === 'Escape') setSelectedMeal(null); }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const groceryGroups = useMemo(() => buildGroceryList(plan, pantryItems), [plan, pantryItems]);
   const stats = useMemo(() => computeStats(plan, pantryItems), [plan, pantryItems]);
   const tonight = useMemo(() => pickTonight(pantryItems, prefs), [pantryItems, prefs]);
+  const swapSuggestions = useMemo(() => getSuggestedSwaps(groceryGroups, pantryItems), [groceryGroups, pantryItems]);
 
   const pantryCoverageWidth = `${stats.pantryCoverage}%`;
+  const streak = useMemo(() => calcStreak(impactHistory), [impactHistory]);
+  const cookedCount = Object.values(cooked).filter(Boolean).length;
 
   function showNotice(msg) {
     setNotice(msg);
     window.clearTimeout(showNotice._t);
-    showNotice._t = window.setTimeout(() => setNotice(''), 2200);
+    showNotice._t = window.setTimeout(() => setNotice(''), 2400);
   }
 
   function addPantryItem(raw) {
-    const val = raw.trim().toLowerCase();
+    const val = normalizeName(raw);
     if (!val) return;
     if (pantryItems.includes(val)) {
       setPantryInput('');
@@ -100,10 +145,35 @@ export default function App() {
     showNotice('Staples added to your pantry.');
   }
 
+  function handleMagicAdd() {
+    const parsed = parsePantryText(magicText);
+    if (parsed.length === 0) {
+      showNotice('Could not detect items. Try separating with commas or new lines.');
+      return;
+    }
+    let added = 0;
+    setPantryItems((prev) => {
+      const next = [...prev];
+      for (const p of parsed) {
+        if (!next.includes(p.name)) { next.push(p.name); added++; }
+      }
+      return next;
+    });
+    setMagicText('');
+    // added count is computed in setPantryItems async; show generic message
+    showNotice(`Added ${parsed.length} item${parsed.length === 1 ? '' : 's'} from your list.`);
+  }
+
   function handleGenerate() {
     const newPlan = generatePlan(pantryItems, prefs, 7);
     setPlan(newPlan);
     setChecked({});
+    // track impact
+    setImpactHistory((prev) => ({
+      ...prev,
+      plansGenerated: (prev.plansGenerated || 0) + 1,
+      moneySaved: Number(((prev.moneySaved || 0) + stats.wasteSaved).toFixed(2)),
+    }));
     showNotice('Your week is planned!');
     document.getElementById('plan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -118,6 +188,32 @@ export default function App() {
       next[dayIndex].meals[mealKey] = candidates[offset].id;
       return next;
     });
+  }
+
+  function openMeal(dayIndex, mealKey) {
+    setSelectedMeal({ dayIndex, mealKey });
+    setServingsMult(1);
+  }
+
+  function closeDrawer() {
+    setSelectedMeal(null);
+  }
+
+  function toggleCooked(dayIndex, mealKey) {
+    const key = `${dayIndex}-${mealKey}`;
+    const wasCooked = !!cooked[key];
+    setCooked((prev) => ({ ...prev, [key]: !prev[key] }));
+    if (!wasCooked) {
+      const tk = todayKey();
+      setImpactHistory((prev) => {
+        const dates = new Set(prev.cookedDates || []);
+        dates.add(tk);
+        return { ...prev, cookedDates: Array.from(dates) };
+      });
+      showNotice('Nice! Meal marked as cooked.');
+    } else {
+      showNotice('Meal unmarked.');
+    }
   }
 
   function toggleChecked(key) {
@@ -153,6 +249,14 @@ export default function App() {
   const totalGroceryItems = groceryGroups.reduce((n, g) => n + g.items.length, 0);
   const checkedCount = Object.values(checked).filter(Boolean).length;
 
+  const selectedRecipe = selectedMeal ? getRecipeById(plan[selectedMeal.dayIndex]?.meals[selectedMeal.mealKey]) : null;
+  const selectedCooked = selectedMeal ? !!cooked[`${selectedMeal.dayIndex}-${selectedMeal.mealKey}`] : false;
+
+  // weekly impact numbers
+  const weeklyBudget = stats.totalCost;
+  const estimatedFullPrice = Math.round(weeklyBudget / Math.max(0.3, (1 - stats.pantryCoverage / 100 * 0.5)));
+  const moneySavedWeek = Math.max(0, estimatedFullPrice - weeklyBudget);
+
   return (
     <div className="app">
       {/* Header */}
@@ -176,6 +280,7 @@ export default function App() {
             <button className="nav-link" onClick={() => scrollTo('planner')}>Planner</button>
             <button className="nav-link" onClick={() => scrollTo('plan')}>This week</button>
             <button className="nav-link" onClick={() => scrollTo('grocery')}>Grocery list</button>
+            <button className="nav-link" onClick={() => scrollTo('impact')}>Impact</button>
             <button className="btn btn-primary btn-sm nav-cta" onClick={() => scrollTo('planner')}>Plan my week</button>
           </nav>
         </div>
@@ -312,6 +417,29 @@ export default function App() {
 
               <div className="card-divider"></div>
 
+              <div className="card-block magic-block">
+                <div className="card-block-header">
+                  <div>
+                    <h3 className="card-title"><span className="magic-spark" aria-hidden="true">✨</span> Magic add</h3>
+                    <p className="card-sub">Paste a fridge note, leftovers, or a messy list — we'll pull out the ingredients.</p>
+                  </div>
+                </div>
+                <textarea
+                  className="input magic-textarea"
+                  rows={3}
+                  placeholder={"e.g.\n2 eggs\nhalf an onion\nleftover chicken\nsome spinach and a lemon"}
+                  value={magicText}
+                  onChange={(e) => setMagicText(e.target.value)}
+                  aria-label="Paste ingredients to parse"
+                />
+                <div className="magic-actions">
+                  <button className="btn btn-secondary btn-sm" onClick={handleMagicAdd}>Parse & add items</button>
+                  <span className="magic-hint">Detects ingredients, ignores quantities &amp; noise.</span>
+                </div>
+              </div>
+
+              <div className="card-divider"></div>
+
               <div className="card-block">
                 <h3 className="card-title">Preferences</h3>
                 <p className="card-sub">Fine-tune the plan to fit your life.</p>
@@ -411,7 +539,7 @@ export default function App() {
             <div>
               <p className="section-label">Your week</p>
               <h2 className="section-title">A plan that actually fits.</h2>
-              <p className="section-desc">Seven days of meals built around your pantry. Don't like something? Swap it.</p>
+              <p className="section-desc">Seven days of meals built around your pantry. Tap a meal for the recipe, or swap it.</p>
             </div>
             <button className="btn btn-secondary" onClick={handleGenerate}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -445,22 +573,27 @@ export default function App() {
                   {['breakfast', 'lunch', 'dinner'].map((mealKey) => {
                     const recipe = getRecipeById(plan[dayIndex]?.meals[mealKey]);
                     if (!recipe) return null;
+                    const isCooked = !!cooked[`${dayIndex}-${mealKey}`];
                     return (
-                      <div className="meal-card" key={mealKey}>
+                      <div className={`meal-card ${isCooked ? 'is-cooked' : ''}`} key={mealKey} onClick={() => openMeal(dayIndex, mealKey)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMeal(dayIndex, mealKey); } }}>
                         <div className="meal-card-top">
                           <span className="meal-type">
                             <span className="meal-type-icon" aria-hidden="true">{MEAL_ICONS[mealKey]}</span>
                             {MEAL_LABELS[mealKey]}
                           </span>
-                          <button className="swap-btn" onClick={() => swapMeal(dayIndex, mealKey)} aria-label={`Swap ${mealKey} for ${day}`} title="Swap this meal">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
-                          </button>
+                          <div className="meal-card-actions">
+                            {isCooked && <span className="cooked-badge" aria-label="Cooked">✓</span>}
+                            <button className="swap-btn" onClick={(e) => { e.stopPropagation(); swapMeal(dayIndex, mealKey); }} aria-label={`Swap ${mealKey} for ${day}`} title="Swap this meal">
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+                            </button>
+                          </div>
                         </div>
                         <p className="meal-name"><span className="meal-emoji" aria-hidden="true">{recipe.emoji}</span>{recipe.name}</p>
                         <div className="meal-meta">
                           <span>{recipe.time} min</span>
                           <span className="meta-dot" aria-hidden="true"></span>
                           <span>${recipe.costPerServing.toFixed(2)}/srv</span>
+                          {isCooked && <span className="cooked-text">Cooked</span>}
                         </div>
                       </div>
                     );
@@ -471,11 +604,10 @@ export default function App() {
           </div>
           <p className="plan-hint reveal">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{verticalAlign:'-2px', marginRight:6}}><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            Tip: tap the swap icon on any meal to replace it with another {prefs.diet !== 'none' ? prefs.diet : ''} option.
+            Tip: tap a meal to see the recipe &amp; mark it cooked. Use the swap icon to replace it.
           </p>
         </div>
       </section>
-
       {/* Grocery List */}
       <section className="section grocery-section" id="grocery">
         <div className="container">
@@ -548,7 +680,6 @@ export default function App() {
                 <p className="card-sub">These pantry items are being used in this week's plan, so we left them off the list.</p>
                 <div className="pantry-pills pantry-pills-muted">
                   {pantryItems.filter(p => {
-                    // show only ones that appear in plan
                     const allIng = plan.flatMap(d => ['breakfast','lunch','dinner'].flatMap(m => getRecipeById(d.meals[m])?.ingredients || []));
                     return allIng.some(ing => ing.name.toLowerCase().includes(p.toLowerCase()) || p.toLowerCase().includes(ing.name.toLowerCase()));
                   }).map(p => (
@@ -560,6 +691,23 @@ export default function App() {
                   {pantryItems.length === 0 && <p className="empty-hint">Add pantry items to see matches here.</p>}
                 </div>
               </div>
+
+              {swapSuggestions.length > 0 && (
+                <div className="card swap-suggest-card">
+                  <p className="card-kicker">Smart swaps</p>
+                  <h3 className="card-title">Use what you have</h3>
+                  <ul className="swap-list">
+                    {swapSuggestions.map((s, i) => (
+                      <li key={i} className="swap-item">
+                        <span className="swap-missing">{capitalize(s.missing)}</span>
+                        <span className="swap-arrow" aria-hidden="true">→</span>
+                        <span className="swap-use">use {s.useInstead}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div className="card tip-card">
                 <div className="tip-icon" aria-hidden="true">💡</div>
                 <div>
@@ -571,6 +719,146 @@ export default function App() {
           </div>
         </div>
       </section>
+
+      {/* Impact Dashboard */}
+      <section className="section impact-section" id="impact">
+        <div className="container">
+          <div className="section-header reveal">
+            <p className="section-label">Your impact</p>
+            <h2 className="section-title">Good for your kitchen. Good for your wallet.</h2>
+            <p className="section-desc">See how planning around your pantry adds up — less waste, smarter spending, and a streak worth keeping.</p>
+          </div>
+
+          <div className="impact-grid reveal reveal-delay-1">
+            <div className="card impact-card impact-card-main">
+              <div className="impact-main-top">
+                <div>
+                  <p className="card-kicker">This week's impact</p>
+                  <h3 className="impact-big-number">${moneySavedWeek}<span className="impact-big-unit"> saved</span></h3>
+                  <p className="impact-big-sub">estimated by planning around what you already have (vs. buying everything new).</p>
+                </div>
+                <div className="impact-ring" aria-hidden="true">
+                  <svg viewBox="0 0 120 120" width="120" height="120">
+                    <circle cx="60" cy="60" r="52" fill="none" stroke="#EAF1EC" strokeWidth="12" />
+                    <circle cx="60" cy="60" r="52" fill="none" stroke="#3E7D5D" strokeWidth="12" strokeLinecap="round"
+                      strokeDasharray={`${2 * Math.PI * 52}`}
+                      strokeDashoffset={`${2 * Math.PI * 52 * (1 - stats.pantryCoverage / 100)}`}
+                      transform="rotate(-90 60 60)" />
+                    <text x="60" y="56" textAnchor="middle" fontSize="22" fontWeight="700" fill="#1F2A1F" fontFamily="Fraunces, Georgia, serif">{stats.pantryCoverage}%</text>
+                    <text x="60" y="74" textAnchor="middle" fontSize="10" fill="#6A7A6A" fontFamily="DM Sans, sans-serif">pantry used</text>
+                  </svg>
+                </div>
+              </div>
+              <div className="impact-stats-row">
+                <div className="impact-mini">
+                  <p className="impact-mini-value">${stats.wasteSaved}</p>
+                  <p className="impact-mini-label">Food waste avoided</p>
+                </div>
+                <div className="impact-mini">
+                  <p className="impact-mini-value">{cookedCount}</p>
+                  <p className="impact-mini-label">Meals cooked</p>
+                </div>
+                <div className="impact-mini">
+                  <p className="impact-mini-value">{impactHistory.plansGenerated || 1}</p>
+                  <p className="impact-mini-label">Plans generated</p>
+                </div>
+                <div className="impact-mini">
+                  <p className="impact-mini-value">{streak}<span className="impact-mini-unit"> day{streak === 1 ? '' : 's'}</span></p>
+                  <p className="impact-mini-label">Cooking streak</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="card impact-card">
+              <p className="card-kicker">Pantry usage by day</p>
+              <h3 className="card-title">Your week at a glance</h3>
+              <div className="impact-bars">
+                {plan.map((day, i) => {
+                  const meals = ['breakfast','lunch','dinner'].map(m => getRecipeById(day.meals[m])).filter(Boolean);
+                  const total = meals.reduce((n, r) => n + r.ingredients.length, 0);
+                  const have = meals.reduce((n, r) => n + r.ingredients.filter(ing => pantryItems.some(p => ing.name.toLowerCase().includes(p.toLowerCase()) || p.toLowerCase().includes(ing.name.toLowerCase()))).length, 0);
+                  const pct = total ? Math.round((have/total)*100) : 0;
+                  return (
+                    <div className="impact-bar-row" key={i}>
+                      <span className="impact-bar-label">{DAY_NAMES[i].slice(0,3)}</span>
+                      <div className="impact-bar-track"><span className="impact-bar-fill" style={{width: `${pct}%`}}></span></div>
+                      <span className="impact-bar-pct">{pct}%</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="impact-bars-note">Higher bars mean more of that day's meals come from your pantry.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      {/* Recipe Drawer */}
+      {selectedMeal && selectedRecipe && (
+        <div className="drawer-overlay" onClick={(e) => { if (e.target === e.currentTarget) closeDrawer(); }} role="dialog" aria-modal="true" aria-label={selectedRecipe.name}>
+          <div className="drawer card">
+            <div className="drawer-header">
+              <div className="drawer-header-left">
+                <p className="drawer-kicker">{DAY_NAMES[selectedMeal.dayIndex]} · {MEAL_LABELS[selectedMeal.mealKey]}</p>
+                <h3 className="drawer-title"><span className="drawer-emoji" aria-hidden="true">{selectedRecipe.emoji}</span>{selectedRecipe.name}</h3>
+                <div className="drawer-meta">
+                  <span className="meta-chip">{selectedRecipe.time} min</span>
+                  <span className="meta-chip">{selectedRecipe.calories} cal</span>
+                  <span className="meta-chip meta-chip-good">${selectedRecipe.costPerServing.toFixed(2)}/serving</span>
+                </div>
+              </div>
+              <button className="btn-icon drawer-close" onClick={closeDrawer} aria-label="Close recipe details">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+
+            <div className="drawer-body">
+              <div className="drawer-section">
+                <div className="drawer-section-header">
+                  <h4 className="drawer-section-title">Ingredients</h4>
+                  <div className="servings-control">
+                    <span className="servings-label">Servings</span>
+                    <button className="servings-btn" onClick={() => setServingsMult(m => Math.max(0.5, +(m - 0.5).toFixed(1)))} aria-label="Decrease servings">−</button>
+                    <span className="servings-value">{scaleAmount(selectedRecipe.servings, servingsMult)}</span>
+                    <button className="servings-btn" onClick={() => setServingsMult(m => Math.min(5, +(m + 0.5).toFixed(1)))} aria-label="Increase servings">+</button>
+                  </div>
+                </div>
+                <ul className="drawer-ingredients">
+                  {selectedRecipe.ingredients.map((ing) => {
+                    const has = pantryItems.some(p => ing.name.toLowerCase().includes(p.toLowerCase()) || p.toLowerCase().includes(ing.name.toLowerCase()));
+                    return (
+                      <li key={ing.name} className={`drawer-ing ${has ? 'have' : 'need'}`}>
+                        <span className="drawer-ing-mark" aria-hidden="true">{has ? '✓' : '•'}</span>
+                        <span className="drawer-ing-name">{capitalize(ing.name)}</span>
+                        <span className="drawer-ing-amount">{scaleAmount(ing.amount, servingsMult)} {ing.unit}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="drawer-ing-legend"><span className="legend-have">✓ in pantry</span> <span className="legend-need">• to buy</span></p>
+              </div>
+
+              <div className="drawer-section">
+                <h4 className="drawer-section-title">Steps</h4>
+                <ol className="drawer-steps">
+                  {selectedRecipe.steps.map((step, i) => (
+                    <li key={i} className="drawer-step">
+                      <span className="drawer-step-num">{i + 1}</span>
+                      <span className="drawer-step-text">{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+
+            <div className="drawer-footer">
+              <button className={`btn ${selectedCooked ? 'btn-secondary' : 'btn-primary'}`} onClick={() => toggleCooked(selectedMeal.dayIndex, selectedMeal.mealKey)}>
+                {selectedCooked ? 'Cooked ✓ (undo)' : 'Mark as cooked'}
+              </button>
+              <button className="btn btn-secondary" onClick={() => { swapMeal(selectedMeal.dayIndex, selectedMeal.mealKey); showNotice('Meal swapped!'); }}>Swap this meal</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="site-footer">
@@ -593,11 +881,13 @@ export default function App() {
               <button className="footer-link" onClick={() => scrollTo('planner')}>Planner</button>
               <button className="footer-link" onClick={() => scrollTo('plan')}>Weekly plan</button>
               <button className="footer-link" onClick={() => scrollTo('grocery')}>Grocery list</button>
+              <button className="footer-link" onClick={() => scrollTo('impact')}>Impact</button>
             </div>
             <div className="footer-col">
               <p className="footer-heading">Project</p>
               <span className="footer-link footer-link-static">Built for the "Amplify Your Ideas" hackathon</span>
               <span className="footer-link footer-link-static">Category: Daily Life Enhancement</span>
+              <a className="footer-link" href="https://github.com/shubhamos-ai/pantrypilot" target="_blank" rel="noreferrer">GitHub repo</a>
             </div>
           </div>
         </div>
@@ -607,7 +897,6 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Notice toast */}
       <div className={`notice ${notice ? 'show' : ''}`} role="status" aria-live="polite">{notice}</div>
     </div>
   );

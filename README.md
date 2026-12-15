@@ -22,14 +22,17 @@ Most meal planners start with recipes and then send you shopping. PantryPilot fl
 ## Features
 
 - **Pantry-first planning** — add what you have, get meals that match.
+- **Magic add (paste & parse)** — paste a messy fridge note or leftovers list and PantryPilot extracts the ingredients automatically.
 - **Smart weekly plan** — 7 days × 3 meals, tailored to your preferences.
+- **Recipe details drawer** — tap any meal to see ingredients, step-by-step instructions, a servings scaler, and mark it as cooked.
 - **One-click swaps** — don't like a suggestion? Swap it for another.
-- **Auto grocery list** — aggregated, categorized, and checkable.
+- **Auto grocery list** — aggregated, categorized, checkable, and copyable.
+- **Smart swap suggestions** — suggests pantry-friendly substitutions for missing items (e.g. use lemon instead of lime).
 - **"Cook tonight" pick** — the best match for your pantry right now.
+- **Impact dashboard** — pantry match %, estimated money saved, food-waste avoided, meals cooked, cooking streak, and day-by-day pantry usage.
 - **Preferences** — diet (vegetarian/vegan/gluten-free), budget, and max cook time.
-- **Snapshot stats** — pantry match %, estimated weekly cost, waste saved, and total cook time.
 - **Responsive & polished** — works beautifully on desktop and mobile.
-- **Local persistence** — your plan is saved in `localStorage`.
+- **Private by default** — everything runs in your browser; your plan is saved locally (`localStorage`).
 
 ## Tech stack
 
